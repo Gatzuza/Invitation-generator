@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Bulk Invitation Generator — Dark UI (Preview Right)</title>
+
+<!-- ZIP libraries -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.7.1/jszip.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/FileSaver.js/2.0.5/FileSaver.min.js"></script>
+
+<style>
+  body{
+    margin:0;
+    font-family:Arial;
+    background:#0b0b0c;
+    color:#eee;
+    display:flex;
+    height:100vh;
+    overflow:hidden;
+  }
+  .left-panel{
+    width:420px;
+    overflow-y:auto;
+    padding:20px;
+    background:#141416;
+    border-right:1px solid #222;
+  }
+  .right-panel{
+    flex:1;
+    display:flex;
+    justify-content:flex-start;
+    align-items:flex-start;
+    background:#0b0b0c;
+    overflow-y:auto;
+    scrollbar-width:none;
+  }
+  .right-panel::-webkit-scrollbar{display:none;}
+  h2{margin-top:0;}
+  .controls-group{margin-bottom:15px;}
+  .controls-group label{display:block;margin-bottom:5px;color:#bbb;font-size:14px;}
+  input[type=text],input[type=number],input[type=color]{width:100%;padding:6px;border:1px solid #333;background:#1a1a1c;color:#eee;border-radius:4px;}
+  textarea{width:100%;height:110px;padding:6px;border:1px solid #333;background:#1a1a1c;color:#eee;border-radius:4px;}
+  button{padding:8px 12px;margin-top:6px;background:#7c6cff;border:none;color:white;border-radius:6px;cursor:pointer;}
+  button:hover{background:#6a58ff;}
+  canvas{max-width:100%;border:1px solid #333;}
+  .row{display:flex;gap:8px;}
+  .small{font-size:12px;color:#888;}
+</style>
+</head>
+<body>
+
+<div class="left-panel">
+  <h2>Invitation Generator</h2>
+
+  <div class="controls-group">
+    <label>Background Image</label>
+    <input id="imageInput" type="file" accept="image/*" />
+  </div>
+
+  <div class="controls-group">
+    <label>Google Font family</label>
+    <div class="row">
+      <input id="fontNameInput" type="text" placeholder="e.g. Roboto, Great Vibes">
+      <button id="loadFontBtn" type="button">Load</button>
+    </div>
+    <div class="small">Type exact font name as on Google Fonts.</div>
+  </div>
+
+  <div class="controls-group">
+    <label>Font Size</label>
+    <input id="fontSize" type="number" value="48">
+  </div>
+
+  <div class="controls-group">
+    <label>Font Color</label>
+    <input id="fontColor" type="color" value="#ffffff">
+  </div>
+
+  <div class="controls-group">
+    <label>Rotation (Degree)</label>
+    <input id="degreeRotate" type="number" value="0">
+  </div>
+
+  <div class="controls-group">
+    <label>Shadow</label>
+    <input id="shadowToggle" type="checkbox"> Enable
+    <div id="shadowOpts" style="display:none;margin-top:8px;">
+      <label>Shadow Color</label><input id="shadowColor" type="color" value="#000000">
+      <label>Blur</label><input id="shadowBlur" type="number" value="10">
+      <label>Offset X</label><input id="shadowX" type="number" value="3">
+      <label>Offset Y</label><input id="shadowY" type="number" value="3">
+    </div>
+  </div>
+
+  <div class="controls-group">
+    <label>Position X</label>
+    <input id="posX" type="number" value="100">
+  </div>
+
+  <div class="controls-group">
+    <label>Position Y</label>
+    <input id="posY" type="number" value="100">
+  </div>
+
+  <div class="controls-group">
+    <label>Names (one per line)</label>
+    <textarea id="batchNames" placeholder="John Doe&#10;Alice&#10;Bob"></textarea>
+  </div>
+
+  <button id="previewBtn" type="button">Preview</button>
+  <button id="generateBtn" type="button">Generate + ZIP</button>
+</div>
+
+<div class="right-panel">
+  <canvas id="previewCanvas"></canvas>
+</div>
+
+<script>
+/* -------------------------------
+   GOOGLE FONT LOADER
+--------------------------------*/
+function loadGoogleFontByName(family) {
+  if (!family) return Promise.reject("No font name");
+
+  const fam = family.trim();
+  const param = fam.replace(/\s+/g, "+");
+
+  const old = document.getElementById("dynamic-font");
+  if (old) old.remove();
+
+  const link = document.createElement("link");
+  link.id = "dynamic-font";
+  link.rel = "stylesheet";
+  link.href = "https://fonts.googleapis.com/css2?family=" + param + "&display=swap";
+  document.head.appendChild(link);
+
+  return new Promise((resolve, reject) => {
+    link.onload = async () => {
+      try {
+        await document.fonts.load(`1em "${fam}"`);
+        resolve();
+      } catch (e) {
+        resolve();
+      }
+    };
+    link.onerror = () => reject("Font stylesheet failed to load");
+  });
+}
+
+/* -------------------------------
+   ELEMENTS
+--------------------------------*/
+const imageInput = document.getElementById("imageInput");
+const fontNameInput = document.getElementById("fontNameInput");
+const loadFontBtn = document.getElementById("loadFontBtn");
+const fontSizeEl = document.getElementById("fontSize");
+const fontColorEl = document.getElementById("fontColor");
+const shadowToggle = document.getElementById("shadowToggle");
+const shadowOpts = document.getElementById("shadowOpts");
+const shadowColor = document.getElementById("shadowColor");
+const shadowBlur = document.getElementById("shadowBlur");
+const shadowX = document.getElementById("shadowX");
+const shadowY = document.getElementById("shadowY");
+const posX = document.getElementById("posX");
+const posY = document.getElementById("posY");
+const degreeRotate = document.getElementById("degreeRotate");
+const batchNames = document.getElementById("batchNames");
+const previewBtn = document.getElementById("previewBtn");
+const generateBtn = document.getElementById("generateBtn");
+
+const canvas = document.getElementById("previewCanvas");
+const ctx = canvas.getContext("2d");
+let bgImage = null;
+let currentFont = "Arial";
+
+shadowToggle.addEventListener("change", () => {
+  shadowOpts.style.display = shadowToggle.checked ? "block" : "none";
+});
+
+imageInput.addEventListener("change", (e) => {
+  const f = e.target.files && e.target.files[0];
+  if (!f) return;
+  const url = URL.createObjectURL(f);
+  const img = new Image();
+  img.onload = () => {
+    bgImage = img;
+    canvas.width = img.width;
+    canvas.height = img.height;
+    render("");
+  };
+  img.src = url;
+});
+
+loadFontBtn.addEventListener("click", async () => {
+  const name = fontNameInput.value.trim();
+  if (!name) {
+    alert("Type a font family name");
+    return;
+  }
+  try {
+    await loadGoogleFontByName(name);
+    currentFont = name;
+    render("");
+    alert(`Loaded font: ${name}`);
+  } catch (e) {
+    alert("Font failed to load — check correct name on Google Fonts.");
+  }
+});
+
+/* -------------------------------
+   FIXED PREVIEW BUTTON
+--------------------------------*/
+previewBtn.addEventListener("click", () => {
+  const lines = batchNames.value
+    .split(/\r?\n/)
+    .map(s => s.trim())
+    .filter(Boolean);
+
+  const first = lines[0] || "Sample Name";
+
+  render(first);
+});
+
+/* -------------------------------
+   RENDER FUNCTION
+--------------------------------*/
+function render(nameText) {
+  if (!bgImage) {
+    canvas.width = 800;
+    canvas.height = 520;
+    ctx.fillStyle = "#0b0b0c";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = "#3a3a3a";
+    ctx.font = "20px Arial";
+    ctx.fillText("Upload a background image to preview", 20, 30);
+    return;
+  }
+
+  const size = parseInt(fontSizeEl.value) || 40;
+  const x = parseInt(posX.value) || 100;
+  const y = parseInt(posY.value) || 100;
+  const deg = parseFloat(degreeRotate.value) || 0;
+  const rad = deg * Math.PI / 180;
+
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(bgImage, 0, 0);
+
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(rad);
+
+  if (shadowToggle.checked) {
+    ctx.shadowColor = shadowColor.value;
+    ctx.shadowBlur = parseInt(shadowBlur.value) || 0;
+    ctx.shadowOffsetX = parseInt(shadowX.value) || 0;
+    ctx.shadowOffsetY = parseInt(shadowY.value) || 0;
+  }
+
+  ctx.fillStyle = fontColorEl.value;
+  ctx.font = `${size}px "${currentFont}"`;
+  ctx.textBaseline = "top";
+  ctx.fillText(nameText || "", 0, 0);
+  ctx.restore();
+}
+
+/* -------------------------------
+   GENERATE ZIP
+--------------------------------*/
+async function generateAll() {
+  if (!bgImage) {
+    alert("Upload background image first");
+    return;
+  }
+
+  const raw = batchNames.value || "";
+  const lines = raw.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+  if (lines.length === 0) {
+    alert("Add at least one name");
+    return;
+  }
+
+  const zip = new JSZip();
+  const folder = zip.folder("generated");
+
+  for (let i = 0; i < lines.length; i++) {
+    const name = lines[i];
+    render(name);
+    await new Promise(r => setTimeout(r, 60));
+
+    const safe = name.replace(/[^a-z0-9_\-]/gi, "_") || `name_${i+1}`;
+    const blob = await new Promise(resolve => canvas.toBlob(resolve, "image/png"));
+
+    folder.file(`${safe}.png`, blob);
+  }
+
+  zip.generateAsync({ type: "blob" }).then(content => {
+    saveAs(content, "generated_images.zip");
+  });
+
+  alert("ZIP ready!");
+}
+
+generateBtn.addEventListener("click", generateAll);
+
+render("");
+</script>
+</body>
+</html>
